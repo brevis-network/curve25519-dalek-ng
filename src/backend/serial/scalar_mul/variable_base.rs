@@ -47,7 +47,7 @@ pub(crate) fn mul(point: &EdwardsPoint, scalar: &Scalar) -> EdwardsPoint {
 }
 
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
-use pico_lib::{ed25519::Ed25519AffinePoint, utils::AffinePoint};
+use ed25519::Ed25519AffinePoint;
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
 /// Perform constant-time, variable-base scalar multiplication.
 ///
