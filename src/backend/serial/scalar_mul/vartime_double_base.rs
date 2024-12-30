@@ -16,6 +16,7 @@ use edwards::EdwardsPoint;
 use backend::serial::curve_models::{ProjectiveNielsPoint, ProjectivePoint};
 use window::NafLookupTable5;
 
+#[cfg(not(all(target_os = "zkvm", target_vendor = "risc0")))]
 /// Compute \\(aA + bB\\) in variable time, where \\(B\\) is the Ed25519 basepoint.
 pub fn mul(a: &Scalar, A: &EdwardsPoint, b: &Scalar) -> EdwardsPoint {
     let a_naf = a.non_adjacent_form(5);
@@ -58,4 +59,30 @@ pub fn mul(a: &Scalar, A: &EdwardsPoint, b: &Scalar) -> EdwardsPoint {
     }
 
     r.to_extended()
+}
+
+#[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
+use pico_lib::{ed25519::Ed25519AffinePoint, utils::AffinePoint};
+#[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
+/// Compute \\(aA + bB\\) in variable time, where \\(B\\) is the Ed25519 basepoint.
+///
+/// Accelerated with pico's EdAdd syscall.
+#[allow(non_snake_case)]
+pub fn mul(a: &Scalar, A: &EdwardsPoint, b: &Scalar) -> EdwardsPoint {
+    let A: Ed25519AffinePoint = (*A).into();
+
+    let a_bits = a.bits();
+    let a_bits = a_bits.iter().map(|bit| *bit == 1).collect::<Vec<bool>>();
+    let b_bits = b.bits();
+    let b_bits = b_bits.iter().map(|bit| *bit == 1).collect::<Vec<bool>>();
+
+    // Note: The base point is the identity point.
+    let res = AffinePoint::multi_scalar_multiplication(
+        &a_bits,
+        A,
+        &b_bits,
+        ED25519_BASEPOINT_POINT.into(),
+    )
+    .unwrap();
+    res.into()
 }

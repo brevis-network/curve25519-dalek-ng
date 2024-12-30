@@ -34,6 +34,8 @@ extern crate byteorder;
 pub extern crate digest;
 extern crate rand_core;
 extern crate zeroize;
+#[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
+extern crate pico_lib;
 
 // Used for traits related to constant-time code.
 extern crate subtle;
