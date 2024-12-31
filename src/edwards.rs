@@ -144,7 +144,7 @@ use backend::vector::scalar_mul;
 cfg_if::cfg_if! {
     if #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))] {
         use ed25519::Ed25519AffinePoint;
-        use pico_lib::syscall_ed_decompress;
+        use pico_sdk::syscall_ed_decompress;
         use core::convert::TryInto;
 
         impl From<EdwardsPoint> for Ed25519AffinePoint {

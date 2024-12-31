@@ -1,5 +1,5 @@
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
-use pico_lib::{utils::AffinePoint, syscall_ed_add};
+use pico_sdk::{utils::AffinePoint, syscall_ed_add};
 
 /// The number of limbs in [Ed25519AffinePoint].
 pub const N: usize = 16;
