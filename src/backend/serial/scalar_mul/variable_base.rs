@@ -49,12 +49,14 @@ pub(crate) fn mul(point: &EdwardsPoint, scalar: &Scalar) -> EdwardsPoint {
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
 use ed25519::Ed25519AffinePoint;
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
+use pico_patch_libs::utils::AffinePoint;
+#[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
 /// Perform constant-time, variable-base scalar multiplication.
 ///
 /// Accelerated with pico's EdAdd syscall.
 #[allow(non_snake_case)]
 pub(crate) fn mul(point: &EdwardsPoint, scalar: &Scalar) -> EdwardsPoint {
     let mut ed_point: Ed25519AffinePoint = (*point).into();
-    ed_point.mul_assign(&pico_sdk::utils::bytes_to_words_le(scalar.as_bytes())).expect("Scalar multiplication failed");
+    ed_point.mul_assign(&pico_patch_libs::utils::bytes_to_words_le(scalar.as_bytes())).expect("Scalar multiplication failed");
     ed_point.into()
 }

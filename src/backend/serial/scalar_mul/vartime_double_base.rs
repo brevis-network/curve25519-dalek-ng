@@ -62,8 +62,16 @@ pub fn mul(a: &Scalar, A: &EdwardsPoint, b: &Scalar) -> EdwardsPoint {
 }
 
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
-use ed25519::Ed25519AffinePoint;
-use pico_sdk::utils::AffinePoint;
+mod zkvm_imports{
+    pub use ed25519::Ed25519AffinePoint;
+    pub use pico_patch_libs::utils::AffinePoint;
+    pub use prelude::Vec;
+    pub use backend::serial::u32::constants::ED25519_BASEPOINT_POINT;
+}
+
+#[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
+pub use self::zkvm_imports::*;
+
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
 /// Compute \\(aA + bB\\) in variable time, where \\(B\\) is the Ed25519 basepoint.
 ///

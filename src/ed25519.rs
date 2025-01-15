@@ -1,5 +1,5 @@
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
-use pico_sdk::{utils::AffinePoint, syscall_ed_add};
+use pico_patch_libs::{utils::AffinePoint, syscall_ed_add};
 
 /// The number of limbs in [Ed25519AffinePoint].
 pub const N: usize = 16;
@@ -52,6 +52,13 @@ impl AffinePoint<N> for Ed25519AffinePoint {
 impl Ed25519AffinePoint {
     const IDENTITY: [u32; N] = [0; N];
 
+    /// Returns the identity point of the Ed25519 curve.
+    ///
+    /// The identity point (or zero point) on an elliptic curve is the point that,
+    /// when added to any other point on the curve, yields the same point.
+    /// In the case of affine coordinates, this is typically represented as
+    /// the "point at infinity" in projective coordinates or the zero point
+    /// in affine coordinates.
     pub fn identity() -> Self {
         Self(Self::IDENTITY)
     }

@@ -35,7 +35,7 @@ pub extern crate digest;
 extern crate rand_core;
 extern crate zeroize;
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
-extern crate pico_sdk;
+extern crate pico_patch_libs;
 
 // Used for traits related to constant-time code.
 extern crate subtle;
@@ -87,4 +87,5 @@ pub(crate) mod prelude;
 // Generic code for window lookups
 pub(crate) mod window;
 
+/// ed25519 for pico zkvm
 pub mod ed25519;
