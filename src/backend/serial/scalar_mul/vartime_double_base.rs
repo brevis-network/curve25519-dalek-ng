@@ -66,7 +66,7 @@ mod zkvm_imports{
     pub use ed25519::Ed25519AffinePoint;
     pub use pico_patch_libs::utils::AffinePoint;
     pub use prelude::Vec;
-    pub use backend::serial::u32::constants::ED25519_BASEPOINT_POINT;
+    pub use crate::constants::ED25519_BASEPOINT_POINT;
 }
 
 #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
