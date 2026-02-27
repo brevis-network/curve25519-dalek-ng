@@ -15,8 +15,10 @@ use scalar::Scalar;
 use edwards::EdwardsPoint;
 use backend::serial::curve_models::{ProjectiveNielsPoint, ProjectivePoint};
 use window::NafLookupTable5;
+use crate::constants::ED25519_BASEPOINT_POINT;
+use prelude::Vec;
 
-#[cfg(not(all(target_os = "zkvm", target_vendor = "risc0")))]
+#[cfg(not(all(target_os = "zkvm", target_vendor = "pico")))]
 /// Compute \\(aA + bB\\) in variable time, where \\(B\\) is the Ed25519 basepoint.
 pub fn mul(a: &Scalar, A: &EdwardsPoint, b: &Scalar) -> EdwardsPoint {
     let a_naf = a.non_adjacent_form(5);
@@ -61,21 +63,12 @@ pub fn mul(a: &Scalar, A: &EdwardsPoint, b: &Scalar) -> EdwardsPoint {
     r.to_extended()
 }
 
-#[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
-mod zkvm_imports{
-    pub use ed25519::Ed25519AffinePoint;
-    pub use pico_patch_libs::utils::AffinePoint;
-    pub use prelude::Vec;
-    pub use crate::constants::ED25519_BASEPOINT_POINT;
-}
-
-#[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
-pub use self::zkvm_imports::*;
-
-#[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
+#[cfg(all(target_os = "zkvm", target_vendor = "pico"))]
+use pico_patch_libs::{ed25519::Ed25519AffinePoint, utils::AffinePoint};
+#[cfg(all(target_os = "zkvm", target_vendor = "pico"))]
 /// Compute \\(aA + bB\\) in variable time, where \\(B\\) is the Ed25519 basepoint.
 ///
-/// Accelerated with pico's EdAdd syscall.
+/// Accelerated with SP1's EdAdd syscall.
 #[allow(non_snake_case)]
 pub fn mul(a: &Scalar, A: &EdwardsPoint, b: &Scalar) -> EdwardsPoint {
     let A: Ed25519AffinePoint = (*A).into();
@@ -91,7 +84,6 @@ pub fn mul(a: &Scalar, A: &EdwardsPoint, b: &Scalar) -> EdwardsPoint {
         A,
         &b_bits,
         ED25519_BASEPOINT_POINT.into(),
-    )
-    .unwrap();
+    );
     res.into()
 }

@@ -100,6 +100,9 @@ use core::ops::{Add, Neg, Sub};
 use core::ops::{AddAssign, SubAssign};
 use core::ops::{Mul, MulAssign};
 
+#[cfg(all(target_os = "zkvm", target_vendor = "pico"))]
+use core::convert::TryInto;
+
 use subtle::Choice;
 use subtle::ConditionallyNegatable;
 use subtle::ConditionallySelectable;
@@ -141,49 +144,61 @@ use backend::serial::scalar_mul;
 ))]
 use backend::vector::scalar_mul;
 
-cfg_if::cfg_if! {
-    if #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))] {
-        use ed25519::Ed25519AffinePoint;
-        use pico_patch_libs::syscall_ed_decompress;
-        use pico_patch_libs::utils::AffinePoint;
-        use core::convert::TryInto;
+#[cfg(all(target_os = "zkvm", target_vendor = "pico"))]
+mod conversions {
+    use pico_patch_libs::{ed25519::Ed25519AffinePoint, utils::AffinePoint};
+    use super::read_and_verify_canon;
+    use super::EdwardsPoint;
+    use super::FieldElement;
+    use core::convert::TryInto;
 
-        impl From<EdwardsPoint> for Ed25519AffinePoint {
-            fn from(value: EdwardsPoint) -> Self {
-                let mut limbs = [0u32; 16];
+    impl From<EdwardsPoint> for Ed25519AffinePoint {
+        fn from(value: EdwardsPoint) -> Self {
+            let mut limbs = [0u64; 8];
 
-                // Ensure that the point is normalized.
-                assert_eq!(value.Z, FieldElement::one());
-
-                // Convert the x and y coordinates to little endian u32 limbs.
-                for (x_limb, x_bytes) in limbs[..8]
-                    .iter_mut()
-                    .zip(value.X.to_bytes().chunks_exact(4))
-                {
-                    *x_limb = u32::from_le_bytes(x_bytes.try_into().unwrap());
-                }
-                for (y_limb, y_bytes) in limbs[8..]
-                    .iter_mut()
-                    .zip(value.Y.to_bytes().chunks_exact(4))
-                {
-                    *y_limb = u32::from_le_bytes(y_bytes.try_into().unwrap());
-                }
-
-                Self { 0: limbs }
+            // Invert `Z` inside an unconstrained block to normalize the point.
+            pico_patch_libs::unconstrained! {
+                let mut buf = value.Z.invert().to_bytes();
+                pico_patch_libs::io::hint_slice(&buf);
             }
-        }
 
-        impl From<Ed25519AffinePoint> for EdwardsPoint {
-            fn from(value: Ed25519AffinePoint) -> Self {
-                let le_bytes = value.to_le_bytes();
-                let x = FieldElement::from_bytes(&le_bytes[..32].try_into().unwrap());
-                let y = FieldElement::from_bytes(&le_bytes[32..].try_into().unwrap());
-                let t = &x * &y;
+            // Check that the hint is canonical, and an inverse.
+            let z_inv = read_and_verify_canon().unwrap();
+            assert!(&z_inv * &value.Z == FieldElement::one(), "The inverse of z is not correct. This is a bug.");
 
-                Self { X: x, Y: y, Z: FieldElement::one(), T: t }
+            // Multiply by `z_inv` to normalize the point.
+            let value_x = &value.X * &z_inv;
+            let value_y = &value.Y * &z_inv;
+
+            // Convert the x and y coordinates to little endian u32 limbs.
+            // Calling `to_bytes()` guarantees canonical form.
+            for (x_limb, x_bytes) in limbs[..4]
+                .iter_mut()
+                .zip(value_x.to_bytes().chunks_exact(8))
+            {
+                *x_limb = u64::from_le_bytes(x_bytes.try_into().unwrap());
             }
+            for (y_limb, y_bytes) in limbs[4..]
+                .iter_mut()
+                .zip(value_y.to_bytes().chunks_exact(8))
+            {
+                *y_limb = u64::from_le_bytes(y_bytes.try_into().unwrap());
+            }
+
+            Self { 0: limbs }
         }
-    } 
+    }
+
+    impl From<Ed25519AffinePoint> for EdwardsPoint {
+        fn from(value: Ed25519AffinePoint) -> Self {
+            let le_bytes = value.to_le_bytes();
+            let x = FieldElement::from_bytes(&le_bytes[..32].try_into().unwrap());
+            let y = FieldElement::from_bytes(&le_bytes[32..].try_into().unwrap());
+            let t = &x * &y;
+
+            Self { X: x, Y: y, Z: FieldElement::one(), T: t }
+        }
+    }
 }
 
 // ------------------------------------------------------------------------
@@ -221,17 +236,103 @@ impl CompressedEdwardsY {
         self.0
     }
 
-    #[cfg(not(all(target_os = "zkvm", target_vendor = "risc0")))]
     /// Attempt to decompress to an `EdwardsPoint`.
     ///
     /// Returns `None` if the input is not the \\(y\\)-coordinate of a
     /// curve point.
+    /// NOTE: In the patched version, the decompress fails when the `y` coordinate is not canonical, i.e. not less than the field modulus.
+    /// In the original crate, the decompress succeeds even when the `y` coordinate is not canonical, between `2^255 - 19` and `2^255 - 1`.
     pub fn decompress(&self) -> Option<EdwardsPoint> {
         let Y = FieldElement::from_bytes(self.as_bytes());
         let Z = FieldElement::one();
         let YY = Y.square();
         let u = &YY - &Z;                            // u =  y²-1
         let v = &(&YY * &constants::EDWARDS_D) + &Z; // v = dy²+1
+
+        #[cfg(all(target_os = "zkvm", target_vendor = "pico"))]
+        {
+            // A field element that is *not* a square in the field.
+            //
+            // This is useful becasue we want to prove that 
+            // `u_div_v` is not a square which is the case when 
+            // the point is not decompressable.
+            //
+            // If α is a generator and a and b are squares then are of the form 
+            // a = α^2k and b = α^2k'.
+            //
+            // If a and b are are squares then a * b = α^2(k + k') is also a square
+            // since sqrt(a * b) is α^(k + k').
+            //
+            // If a and b are not squares, they are of the form 
+            // a = α^(2k + 1) and b = α^(2k' + 1) for some integers k and k'. 
+            // Their product a * b = α^(2(k + k') + 2) = α^(2(k + k' + 1)) is a square,
+            // because the exponent 2(k + k' + 1) is an even integer.
+            //
+            // todo!(n): this should be const, pending upstream.
+            let nqr: FieldElement = {
+                let mut nqr_bytes = [0u8; 32];
+                nqr_bytes[0] = 2;
+
+                FieldElement::from_bytes(&nqr_bytes)
+            };
+            
+            let mut buf = [0u8; 64];
+            buf[0..32].copy_from_slice(self.as_bytes());
+            buf[32..].copy_from_slice(&v.to_bytes());
+
+            // Use a hook to see if we can decompress with the syscall. 
+            pico_patch_libs::unconstrained! {
+                pico_patch_libs::io::write(pico_patch_libs::io::FD_EDDECOMPRESS, &buf); 
+            }
+            
+            // Read the status of the hook.
+            //
+            // If the status is 1, the hook says we can use the syscall.
+            let status = pico_patch_libs::io::read_vec().first().cloned().expect("We should have a status from the hook");
+            if status == 1 {
+                return Some(self.decompress_with_syscall());
+            }
+            
+            // This is the first assertion that the point is not decompressable.
+            //
+            // If the point is outside the field and has a non-canonical representation it cannot be decompressed.
+            // Here the compressed form without the sign bit is compared with `Y`'s `as_bytes()`, which returns the canonical form.
+            //
+            // Note: This deviates from the original implentation, which didnt require canon
+            // inputs.
+            //
+            // Mask the sign bit.
+            let mut masked = self.to_bytes();
+            masked[31] &= 0b0111_1111;
+            
+            if Y.to_bytes() != masked {
+                return None;                
+            }
+
+            // The hint indicated this point is not decompressable, and its not becasue of the
+            // previous reason.
+            //
+            // The other reason a decompression could fail is that the input
+            // has a `u/v` value that is not square.
+            //
+            // we check that by confirming that the hinted root satisfies 
+            // hinted_root * hinted_root = NQR * u_div_v
+            // We additionally check that `hinted_root` is non-zero to handle zero.
+            
+            // v_inv is checked to be canonical and a correct inverse.
+            let v_inv = read_and_verify_canon().unwrap();
+            assert!(&v_inv * &v == FieldElement::one(), "The inverse of v is not correct. This is a bug.");
+
+            // hinted_root is checked to be canonical and non-zero.
+            let hinted_root = read_and_verify_canon().unwrap();
+            assert!(hinted_root != FieldElement::zero(), "0 is a quadratic residue");
+            
+            // Constrain `hinted_root * hinted_root = NQR * u_div_v`
+            assert_eq!(hinted_root.square(), &(&nqr * &u) * &v_inv, "The hinted root does not satisfy the NQR check. This is a bug.");
+
+            return None;
+        }
+
         let (is_valid_y_coord, mut X) = FieldElement::sqrt_ratio_i(&u, &v);
 
         if is_valid_y_coord.unwrap_u8() != 1u8 { return None; }
@@ -244,29 +345,50 @@ impl CompressedEdwardsY {
         Some(EdwardsPoint{ X, Y, Z, T: &X * &Y })
     }
 
-    #[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
+    #[cfg(all(target_os = "zkvm", target_vendor = "pico"))]
     /// Attempt to decompress to an `EdwardsPoint`.
     ///
     /// Returns `None` if the input is not the \\(y\\)-coordinate of a
     /// curve point.
     /// 
-    /// Accelerated with pico's EdDecompress syscall.
-    pub fn decompress(&self) -> Option<EdwardsPoint> {
-        let mut XY_bytes = [0_u8; 64];
+    /// Accelerated with SP1's EdDecompress syscall.
+    fn decompress_with_syscall(&self) -> EdwardsPoint {
+        #[cfg(not(target_endian = "little"))]
+        compile_error!("expected target to be little endian");
+        let mut XY_bytes_u64 = [0_u64; 8];
+        let XY_bytes =
+            unsafe { core::mem::transmute::<&mut [u64; 8], &mut [u8; 64]>(&mut XY_bytes_u64) };
         XY_bytes[32..].copy_from_slice(self.as_bytes());
         unsafe {
-            syscall_ed_decompress(&mut XY_bytes);
+            pico_patch_libs::syscall_ed_decompress(&mut XY_bytes_u64);
         }
+        let XY_bytes =
+            unsafe { core::mem::transmute::<&mut [u64; 8], &mut [u8; 64]>(&mut XY_bytes_u64) };
         let X = FieldElement::from_bytes(&XY_bytes[0..32].try_into().unwrap());
         let Y = FieldElement::from_bytes(&XY_bytes[32..].try_into().unwrap());
         let Z = FieldElement::one();
-        return Some(EdwardsPoint {
+        return EdwardsPoint {
             X,
             Y,
             Z,
             T: &X * &Y,
-        });
+        };
     }
+}
+
+#[cfg(all(target_os = "zkvm", target_vendor = "pico"))]
+fn read_and_verify_canon() -> Option<FieldElement> {
+    let raw_bytes: [u8; 32] = pico_patch_libs::io::read_vec().try_into().unwrap();
+    
+    let fe = FieldElement::from_bytes(&raw_bytes);
+
+    // Check that the read hint is canonical. 
+    // Compare the hint with the result of `to_bytes`, which returns canonical form.
+    if fe.to_bytes() != raw_bytes {
+        return None;
+    }
+
+    Some(fe)
 }
 
 // ------------------------------------------------------------------------

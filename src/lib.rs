@@ -11,7 +11,7 @@
 #![no_std]
 #![cfg_attr(feature = "simd_backend", feature(stdsimd))]
 #![cfg_attr(feature = "nightly", feature(doc_cfg))]
-#![deny(missing_docs)]
+// #![deny(missing_docs)]
 #![doc = include_str!("../README.md")]
 #![doc(html_root_url = "https://docs.rs/curve25519-dalek-ng/4.1.1")]
 
@@ -32,10 +32,10 @@ extern crate packed_simd;
 
 extern crate byteorder;
 pub extern crate digest;
+#[cfg(all(target_os = "zkvm", target_vendor = "pico"))]
+extern crate pico_patch_libs;
 extern crate rand_core;
 extern crate zeroize;
-#[cfg(all(target_os = "zkvm", target_vendor = "risc0"))]
-extern crate pico_patch_libs;
 
 // Used for traits related to constant-time code.
 extern crate subtle;
